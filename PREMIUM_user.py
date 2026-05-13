@@ -176,8 +176,10 @@ def redirect(payload):
         data = response_data.get("data")
         if status == "success":
             print(f"[STEP 3] App đã xác thực token thành công và trả về: {data.get('access_token')}")
+            return data.get("access_token") # Trả về access token nếu thành công
         else:
             print(f"[STEP 3] App xác thực token thất bại và trả về lỗi: {data.get('error')} - {data.get('message')}")
+            return None # Trả về None nếu thất bại
 
     except Exception as e:
         print(f"[ERROR] Redirect: {e}")   
