@@ -1,0 +1,221 @@
+(* --- Các kênh truyền thông --- *)
+free c: channel.
+free internal_db: channel [private].
+
+(* --- Định nghĩa kiểu dữ liệu --- *)
+type host.
+type key.
+type pkey.
+type skey.
+
+(* --- Bộ chuyển đổi kiểu dữ liệu --- *)
+fun k2b(key): bitstring [typeConverter].
+fun b2k(bitstring): key [typeConverter].
+fun p2b(pkey): bitstring [typeConverter].
+fun b2p(bitstring): pkey [typeConverter].
+
+(* --- Hàm mật mã --- *)
+fun pk(skey): pkey.
+fun aenc(bitstring, pkey): bitstring.
+reduc forall m: bitstring, k: skey; adec(aenc(m, pk(k)), k) = m.
+
+fun sign(bitstring, skey): bitstring.
+reduc forall m: bitstring, k: skey; checksign(m, sign(m, k), pk(k)) = m.
+
+fun enc(bitstring, key): bitstring.
+reduc forall m: bitstring, k: key; dec(enc(m, k), k) = m.
+
+fun create_jwt(bitstring, key): bitstring.
+reduc forall m: bitstring, k: key; verify_jwt(create_jwt(m, k), k) = m.
+
+(* --- Dữ liệu công khai --- *)
+free google: host.
+free app: host.
+free user_id: bitstring.
+free app_id: bitstring.
+
+(* --- TRUY VẤN BẢO MẬT (SECRECY) --- *)
+query secret password.      
+query secret app_password.  
+query secret CVV.           
+
+(* --- ĐỊNH NGHĨA SỰ KIỆN --- *)
+event auth_success(bitstring).
+event start_user_login(bitstring, pkey).
+event term_google_user(bitstring, pkey).
+event start_app_exchange(bitstring, key).
+event term_google_app(bitstring, key).
+
+(* --- SỰ KIỆN UKS VÀ KEY AGREEMENT --- *)
+event UserBelievesKey(bitstring, host, key).
+event GoogleBelievesUserKey(host, bitstring, key).
+
+event AppBelievesKey(bitstring, host, key).
+event GoogleBelievesAppKey(host, bitstring, key).
+
+(* --- SỰ KIỆN MỚI: THEO DÕI TÍNH TOÀN VẸN CỦA CODE VÀ STATE --- *)
+event Google_issues_code(bitstring, bitstring, bitstring). 
+event Google_accepts_code(bitstring, bitstring, bitstring). 
+
+(* --- TRUY VẤN XÁC THỰC VÀ CHỐNG GIẢ MẠO --- *)
+query x: bitstring; event(auth_success(x)).
+
+query u: bitstring, dpk: pkey; 
+    event(term_google_user(u, dpk)) ==> event(start_user_login(u, dpk)).
+query a: bitstring, k: key; 
+    event(term_google_app(a, k)) ==> event(start_app_exchange(a, k)).
+
+(* --- TRUY VẤN UKS ATTACK --- *)
+query u: bitstring, h: host, k: key;
+    event(GoogleBelievesUserKey(h, u, k)) ==> event(UserBelievesKey(u, h, k)).
+
+query a: bitstring, h: host, k: key;
+    event(GoogleBelievesAppKey(h, a, k)) ==> event(AppBelievesKey(a, h, k)).
+
+(* --- TRUY VẤN MỚI: CHỐNG CSRF VÀ CODE INJECTION --- *)
+(* Chứng minh: Nếu Google chấp nhận một phiên Exchange, thì code, state và user đó phải khớp tuyệt đối với những gì Google đã phát hành ban đầu. Hacker tráo state hoặc tiêm fake code ở giữa sẽ làm truy vấn này False. Chữ ký thiết bị đảm bảo nó luôn True. *)
+query c_code: bitstring, u: bitstring, s: bitstring; 
+    event(Google_accepts_code(c_code, u, s)) ==> event(Google_issues_code(c_code, u, s)).
+
+
+(* ========================================== *)
+(*          1. TIẾN TRÌNH GOOGLE              *)
+(* ========================================== *)
+let processGoogleAuth(skG: skey, skCA: skey, password: bitstring) =
+    let pkG = pk(skG) in
+    out(c, (pkG, sign(p2b(pkG), skCA)));
+    
+    in(c, m1: bitstring);
+    let s_key = b2k(adec(m1, skG)) in
+    in(c, m2: bitstring);
+    
+    let (user: bitstring, enc_pass: bitstring, state: bitstring, device_pk: pkey) = verify_jwt(m2, s_key) in
+    let pass = dec(enc_pass, s_key) in
+    
+    if user = user_id then
+    if pass = password then
+    
+    event term_google_user(user, device_pk);
+    event GoogleBelievesUserKey(google, user, s_key);
+    
+    new auth_code: bitstring;
+    
+    (* GHI NHẬN SỰ KIỆN PHÁT HÀNH CODE & STATE CHO USER *)
+    event Google_issues_code(auth_code, user, state);
+    
+    out(c, create_jwt((auth_code, state, google), s_key));
+    out(internal_db, (auth_code, user, device_pk)).
+
+let processGoogleExchange(skG: skey, skCA: skey, CVV: bitstring, app_password: bitstring) =
+    let pkG = pk(skG) in
+    out(c, (pkG, sign(p2b(pkG), skCA)));
+    
+    in(c, m_app_enc_key: bitstring);
+    let app_s_key = b2k(adec(m_app_enc_key, skG)) in
+    
+    in(c, (rx_app_id: bitstring, app_enc_pass: bitstring));
+    let rx_app_pass = dec(app_enc_pass, app_s_key) in
+
+    if rx_app_id = app_id then
+    if rx_app_pass = app_password then
+    
+    in(c, (p_sig: bitstring, p_payload: bitstring));
+    let (rx_code: bitstring, rx_state: bitstring, rx_iss: host) = p_payload in
+    
+    in(internal_db, (=rx_code, saved_user: bitstring, saved_device_pk: pkey));
+    
+    if p_payload = checksign(p_payload, p_sig, saved_device_pk) then
+    if rx_iss = google then
+    
+    (* GHI NHẬN SỰ KIỆN GOOGLE XÁC THỰC THÀNH CÔNG *)
+    event Google_accepts_code(rx_code, saved_user, rx_state);
+    
+    event term_google_app(rx_app_id, app_s_key);
+    event GoogleBelievesAppKey(google, rx_app_id, app_s_key);
+    
+    let access_payload = (google, saved_user, app, CVV) in
+    out(c, enc(access_payload, app_s_key)).
+
+(* ========================================== *)
+(*            2. TIẾN TRÌNH APP               *)
+(* ========================================== *)
+let processApp(pkCA: pkey, app_password: bitstring) =
+    new state: bitstring;
+    
+    (* Giả lập state bị lộ công khai ngay từ đầu để chứng minh sức mạnh của chữ ký *)
+    out(c, state); 
+    out(c, (app, state));
+
+    in(c, (p_sig: bitstring, p_payload: bitstring));
+    
+    in(c, (pkG: pkey, certG: bitstring));
+    if p2b(pkG) = checksign(p2b(pkG), certG, pkCA) then
+    
+    new app_s_key: key;
+    event AppBelievesKey(app_id, google, app_s_key);
+    
+    out(c, aenc(k2b(app_s_key), pkG));
+    let app_enc_pass = enc(app_password, app_s_key) in
+    
+    event start_app_exchange(app_id, app_s_key);
+    out(c, (app_id, app_enc_pass));
+    
+    out(c, (p_sig, p_payload));
+    
+    in(c, enc_final_resp: bitstring);
+    let access_payload = dec(enc_final_resp, app_s_key) in
+    
+    let (rx_iss: host, rx_user: bitstring, rx_aud: host, rx_cvv: bitstring) = access_payload in
+    if rx_iss = google then
+    if rx_aud = app then
+    
+    new light_token: bitstring;
+    out(c, light_token).
+
+(* ========================================== *)
+(*            3. TIẾN TRÌNH USER              *)
+(* ========================================== *)
+let processUser(pkCA: pkey, device_sk: skey, password: bitstring) =
+    in(c, (target_app: host, state: bitstring));
+    
+    in(c, (pkG: pkey, certG: bitstring));
+    if p2b(pkG) = checksign(p2b(pkG), certG, pkCA) then
+
+    new s_key: key;
+    event UserBelievesKey(user_id, google, s_key);
+    
+    out(c, aenc(k2b(s_key), pkG));
+    let enc_pass = enc(password, s_key) in
+    let device_pk = pk(device_sk) in
+    
+    event start_user_login(user_id, device_pk);
+    out(c, create_jwt((user_id, enc_pass, state, device_pk), s_key));
+
+    in(c, auth_token: bitstring);
+    let (code: bitstring, rx_state: bitstring, rx_iss: host) = verify_jwt(auth_token, s_key) in
+    
+    let premium_payload = (code, state, google) in
+    out(c, (sign(premium_payload, device_sk), premium_payload));
+    
+    in(c, final_light_token: bitstring);
+    event auth_success(user_id).
+
+(* ========================================== *)
+(*              MAIN KHỞI CHẠY                *)
+(* ========================================== *)
+process
+    new skCA: skey; 
+    let pkCA = pk(skCA) in
+    out(c, pkCA);
+    
+    new skG: skey;
+    new device_sk: skey;
+    
+    new password: bitstring;
+    new app_password: bitstring;
+    new CVV: bitstring;
+
+    ( (!processGoogleAuth(skG, skCA, password)) | 
+      (!processGoogleExchange(skG, skCA, CVV, app_password)) | 
+      (!processApp(pkCA, app_password)) | 
+      (!processUser(pkCA, device_sk, password)) )
