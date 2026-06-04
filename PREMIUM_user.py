@@ -10,13 +10,29 @@ import secrets
 import base64
 from key_blinding import create_blinded_public_key, sign_to_jwt
 from ssl_custom import handshake, login
-
+import requests
 USER_CONFIG = {
     "APP_HOST": "127.0.0.1",
-    "APP_PORT": 8888,
-    "USERNAME": "hantea",
-    "PASSWORD": "mat_khau_cuc_ky_bao_mat_2026"
+    "APP_PORT": 8888
 }
+BRIDGE_URL = "http://127.0.0.1:6666/push-token"
+def push_token_to_bridge(token_value):
+    """Hàm gửi token lên bridge.py"""
+    payload = {
+        "token": token_value
+    }
+    
+    try:
+        # Gửi request POST kèm data dạng JSON
+        response = requests.post(BRIDGE_URL, json=payload)
+        
+        if response.status_code == 200:
+            print(f"[+] Push thành công: {token_value}")
+        else:
+            print(f"[-] Push thất bại. Mã lỗi: {response.status_code}, Phản hồi: {response.text}")
+            
+    except requests.exceptions.ConnectionError:
+        print("[-] Không thể kết nối tới bridge.py. Hãy đảm bảo bridge.py đang chạy.")
 
 def make_hs256_key(raw_key: bytes):
     # raw_key is a base64 urlsafe-encoded bytes value from Fernet
@@ -56,8 +72,8 @@ def user_login(client_ssl: socket.socket, config) -> bytes | None:
         cipher_suite    = Fernet(base64_key)  # dùng về sau
     
         # --- 4. GỬI THÔNG TIN ĐĂNG NHẬP ---
-        username = "hantea"
-        password = "mat_khau_cuc_ky_bao_mat_2026"
+        username = input("Nhập username: ")
+        password = input("Nhập password: ")
 
         encrypted_password = cipher_suite.encrypt(password.encode('utf-8'))
 
@@ -176,6 +192,7 @@ def redirect(payload):
         data = response_data.get("data")
         if status == "success":
             print(f"[STEP 3] App đã xác thực token thành công và trả về: {data.get('access_token')}")
+            push_token_to_bridge(data.get("access_token")) # Gửi token sang bridge để bridge lưu vào RAM và chờ Laptop (Postman) gọi lấy
             return data.get("access_token") # Trả về access token nếu thành công
         else:
             print(f"[STEP 3] App xác thực token thất bại và trả về lỗi: {data.get('error')} - {data.get('message')}")

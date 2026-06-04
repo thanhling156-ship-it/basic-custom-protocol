@@ -1,0 +1,20 @@
+[
+    {
+        "id": "482015",
+        "username": "hoangnam99",
+        "password": "hashed_password_123",
+        "email": "hoangnam99@example.com"
+    },
+    {
+        "id": "719340",
+        "username": "minhthu_tech",
+        "password": "secure_pass_456",
+        "email": "minhthu_tech@example.com"
+    },
+    {
+        "id": "250863",
+        "username": "tuananh_dev",
+        "password": "my_secret_key_789",
+        "email": "tuananh_dev@example.com"
+    }
+]

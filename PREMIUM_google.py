@@ -1,4 +1,5 @@
 import ssl
+import pandas as pd
 
 import jwt
 from tool import send_packet, recv_packet, create_response, InternalAuthError
@@ -30,7 +31,10 @@ def make_hs256_key(raw_key: bytes):
     except UnicodeDecodeError:
         # Nếu vẫn lỗi, ép nó về Base64 cho chắc chắn
         return base64.urlsafe_b64encode(raw_key).decode('ascii')
-    
+
+
+df_user = pd.read_json('google_user_accounts.json')
+
 temp_auth_codes = {} # Sổ cái: { auth_code: {username: ..., public_key: ...} }
 """
 def load_server_keys():
@@ -78,7 +82,19 @@ def user_login(client_ssl):
         password = password_bytes.decode('utf-8')
         
         print(f"[GOOGLE] User '{username}' đã đăng nhập với pass: {password}")
-#Error: check username ~ password
+
+        ket_qua = df_user[df_user["username"] == username]
+        hang_lay_ra = ket_qua.iloc[0]
+        if password != hang_lay_ra["password"]:
+            print(f"❌ [GOOGLE] Lỗi: Mật khẩu không đúng cho USER: {username}")
+            res = create_response(
+                status="failure", 
+                code=401, 
+                error="INVALID_CREDENTIALS", 
+                message="Tên đăng nhập hoặc mật khẩu không đúng."
+            )
+            raise InternalAuthError(res)
+        
         state = login_payload.get("state")
 
         device_public_key = login_payload.get("device_public_key") 
@@ -143,16 +159,13 @@ def exchange_code(client_ssl):
                 message="Đăng nhập SSL thất bại."
             )
             raise InternalAuthError(response)
-        username = recv_packet(client_sock).decode('utf-8')
+        app_client_id = recv_packet(client_sock).decode('utf-8')
         encrypted_password = recv_packet(client_sock)
         base64_key = base64.urlsafe_b64encode(session_key) # Chuyển session key thành định dạng phù hợp cho Fernet
         cipher_suite = Fernet(base64_key)
         password_bytes = cipher_suite.decrypt(encrypted_password)
-        password = password_bytes.decode('utf-8')
-        
-        # Kiểm tra username và password của app, đồng thời sẽ cung cấp lượng thông tin dựa theo quy định đăng ký của app đó
-        # Nhưng tạm thời là default cho tất cả app
-        
+        app_password = password_bytes.decode('utf-8')
+        # Kiểm tra thông tin đăng nhập của App, nếu không khớp thì có thể do app giả mạo hoặc đã gửi sai thông tin
         token_receive = recv_packet(client_sock)
         # Lấy auth_code từ token để kiểm tra tính hợp lệ, nếu auth_code không tồn tại hoặc đã hết hạn thì trả về lỗi
         payload = jwt.decode(token_receive.decode('utf-8'), options={"verify_signature": False})
@@ -178,10 +191,11 @@ def exchange_code(client_ssl):
         device_public_key = user_info.get("public_key") # Đang là hex
         key_bytes = bytes.fromhex(device_public_key)
         decoded = verify_jwt(key_bytes, token_receive)
+        user_username = user_info.get("username") 
 
         if decoded is None:
             timestamp = time.strftime('%Y-%m-%d %H:%M:%S', time.localtime())
-            print(f"❌ [GOOGLE] Xác thực chữ ký thất bại cho USER: {username} tại EXCHANGE_CODE | Lúc: {timestamp}")
+            print(f"❌ [GOOGLE] Xác thực chữ ký thất bại cho USER: {user_username} tại EXCHANGE_CODE | Lúc: {timestamp}")
             res = create_response(
                 status="failure", 
                 code=401, 
@@ -189,13 +203,19 @@ def exchange_code(client_ssl):
                 message="Chữ ký không hợp lệ"
             )
             raise InternalAuthError(res)
+        
+        ket_qua = df_user[df_user["username"] == user_username]
+        hang_lay_ra = ket_qua.iloc[0]
+
+        email = hang_lay_ra["email"]
+        subId = int(hang_lay_ra["id"])
 
         access_token_payload = {
             "iss": "Google",                               # Khẳng định nguồn gốc
             "username": user_info["username"],             # Ràng buộc thiết bị đã ký bước trước
             "aud": "APP_HAN_2026",                         # Ràng buộc app đã đăng ký
-            "CVV": "123456",
-            # Bỏ state vì chỉ có tác dụng với app, còn đây là token về information của user, không cần state nữa
+            "email": email,
+            "subId": subId,
             "iat": int(time.time()),                       # Thời điểm phát hành
             "exp": int(time.time()) + 3600                 # Hết hạn sau 1 giờ
         }
@@ -235,7 +255,6 @@ def start_server():
     server.bind(('0.0.0.0', 9999))#Create with IP = 9999 va accept all IP
     server.listen()
     # If no incoming connection within 30 seconds, shut down the server
-    server.settimeout(30)
     print("Server đang chạy và đợi kết nối... (timeout 30s)")
 
     try:

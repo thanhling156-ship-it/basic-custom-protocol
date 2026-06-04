@@ -1,0 +1,23 @@
+[
+    {
+        "id": "user-001",
+        "username": "hoangnam99",
+        "email": "hoangnam99@example.com",
+        "role": "seller",
+        "subId": "482015"
+    },
+    {
+        "id": "user-002",
+        "username": "minhthu_tech",
+        "email": "minhthu_tech@example.com",
+        "role": "buyer",
+        "subId": "719340"
+    },
+    {
+        "id": "user-003",
+        "username": "tuananh_dev",
+        "email": "tuananh_dev@example.com",
+        "role": "admin",
+        "subId": "250863"
+    }
+]

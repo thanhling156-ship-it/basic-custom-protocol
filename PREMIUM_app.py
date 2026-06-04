@@ -1,7 +1,7 @@
 
 import secrets
 import socket
-import ssl
+import pandas as pd
 
 import jwt
 from tool import send_packet, recv_packet, create_response, InternalAuthError
@@ -14,6 +14,8 @@ import time
 import base64
 from ssl_custom import handshake, login
 
+SECRET_KEY = "ShopeeSieuBaoMatChuanMicroservice2026"
+df_shopee = pd.read_json('shopee_accounts.json')
 session_list = {} # Sử dụng dict để lưu {state: {"issuer": "..."}}
 #Lưu trữ session của client, có thể dùng để quản lý nhiều user cùng lúc
 
@@ -25,35 +27,12 @@ APP_CONFIG = {
     "REDIRECT_URI": "localhost:8888/callback",
     "ISSUER": "Google",
     "APP_IDENTITY": "appHan2026@domain.com",
-    "APP_SECRET": "12345678",
-    "GOOGLE_PUB_KEY": "google_public_key.pem" # Đưa vào đây
+    "APP_SECRET": "12345678"
 }
 
-def verify_signature(token):
-    # Dùng path từ CONFIG
-    with open(APP_CONFIG["GOOGLE_PUB_KEY"], "rb") as f:
-        pub_pem = f.read()
-    try:
-        tok = token.decode('utf-8') if isinstance(token, (bytes, bytearray)) else token
-        payload = jwt.decode(tok, pub_pem, algorithms=["RS256"])
-        return payload
-    except Exception as e:
-        # Print lỗi log local
-        print(f"❌ [APP] Lỗi xác thực chữ ký RS256: {e}")
-        return False
-
-def generate_light_token(username):
-    payload = {
-        "aud": "APP_HAN_2026",
-        "username": username,
-        "role": "user",
-        "iat": int(time.time()),
-        "exp": int(time.time()) + 3600
-    }
-    return payload
-
-def save_database(sensitive_info):
-    return True
+def generate_light_token(payload):
+    access_token = jwt.encode(payload, SECRET_KEY.encode('utf-8'), algorithm="HS256")
+    return access_token
 
 def app_login(client_ssl):
     try:
@@ -112,7 +91,9 @@ def connect_to_google(token_sent): # Connect riêng với Google để gửi tok
         # 3. Gửi premium token đã nhận được từ client đến Google để Google xác thực và trả về thông tin user
         send_packet(gg_sock, token_sent)
 
-        # 4. Dùng session key để giải mã thông tin và save database tại chỗ
+        # 4. Dùng session key để giải mã thông tin
+
+        
         response = recv_packet(gg_sock)
         full_response = json.loads(response.decode('utf-8'))
         status = full_response.get("status")
@@ -124,9 +105,45 @@ def connect_to_google(token_sent): # Connect riêng với Google để gửi tok
         encrypted_info_str = data.get("encrypted_info")
         decrypted_payload = cipher_suite.decrypt(encrypted_info_str.encode('utf-8')).decode('utf-8')
         payload_json = json.loads(decrypted_payload)
-        username = payload_json.get("username")
-        print(f"✅ [APP] Nhận thông tin user '{username}' từ Google thành công!")
-        access_token = generate_light_token(username)
+
+        """
+        access_token_payload = {
+            "iss": "Google",                               # Khẳng định nguồn gốc
+            "username": user_info["username"],             # Ràng buộc thiết bị đã ký bước trước
+            "aud": "APP_HAN_2026",                         # Ràng buộc app đã đăng ký
+            "email": email,
+            "subId": subId,
+            "iat": int(time.time()),                       # Thời điểm phát hành
+            "exp": int(time.time()) + 3600                 # Hết hạn sau 1 giờ
+        }
+        """
+
+        subId = payload_json.get("subId")
+        # 1. Lọc dữ liệu theo subId
+        ket_qua = df_shopee[df_shopee['subId'] == subId]
+
+        # 2. Kiểm tra xem DataFrame kết quả có rỗng hay không
+        if ket_qua.empty:
+            print(f"❌ [APP] Không tìm thấy thông tin người dùng trên Google cho subId: {subId}")
+        else:
+            # 3. Nếu có dữ liệu, lúc này mới an toàn để lấy dòng đầu tiên
+            hang_lay_ra = ket_qua.iloc[0]
+            # Lập acc mới cho user này trên hệ thống của App nếu cần thiết, hoặc trả về lỗi tùy theo chính sách của App
+
+
+        email = hang_lay_ra["email"]
+        id = hang_lay_ra["id"]
+        role = hang_lay_ra["role"]
+
+        payload = {
+            "aud": APP_CONFIG["CLIENT_ID"],
+            "id": id,
+            "email": email,
+            "role": role,
+            "exp": time.time() + 3600
+        }
+        
+        access_token = generate_light_token(payload)
         result = create_response(
             status="success",
             code=200,
@@ -168,21 +185,9 @@ def exchange_code(client_sock): #client_sock của User
             raise InternalAuthError(res)
         del session_list[state]
 
-        user_information = connect_to_google(token_receive) # Kết nối với Google để xác thực token và lấy thông tin user
-        
-        """
-        access_token_payload = {
-                "iss": "Google",                               # Khẳng định nguồn gốc
-                "username": user_info["username"],             # Ràng buộc thiết bị đã ký bước trước
-                "aud": "APP_HAN_2026",                         # Ràng buộc app đã đăng ký
-                "CVV": "123456",
-                # Bỏ state vì chỉ có tác dụng với app, còn đây là token về information của user, không cần state nữa
-                "iat": int(time.time()),                       # Thời điểm phát hành
-                "exp": int(time.time()) + 3600                 # Hết hạn sau 1 giờ
-            }
-        """
+        access_token = connect_to_google(token_receive) # Kết nối với Google để xác thực token và lấy thông tin user
 
-        send_packet(client_sock,user_information) 
+        send_packet(client_sock,access_token) 
         # Gửi token chứa thông tin user về User
     except InternalAuthError as e:
         # NƠI GỬI LỖI TẬP TRUNG
@@ -212,7 +217,6 @@ def start_server():
     server.bind(('0.0.0.0', 8888))#Create with IP = 8888 va accept all IP
     server.listen()
     # If no incoming connection within 30 seconds, shut down the server
-    server.settimeout(30)
     print("Server đang chạy và đợi kết nối... (timeout 30s)")
 
     try:
