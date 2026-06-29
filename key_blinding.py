@@ -6,22 +6,8 @@ from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.hazmat.primitives import serialization
 import secrets
 
-"""
-nhưng nó có 1 điểm cộng của pubsess, đó là mặc dù publickey là tĩnh, nhưng user chỉ cần giữ cái gốc sk thôi, thì bình thường là 1 cặp khóa, sau đó gửi publickey lên
-
-Nhưng giờ chỉ cần sk root thôi, và với mỗi session key thì cái publickey lại có 1 lớp vỏ khác nhau
-
-Kiểu nó gọn nhẹ hơn ý
-
-Đảm bảo tính ẩn danh và user cũng k cần quan tâm đến public key của mình nữa, chỉ cần giữ private key và session key là đủ để tạo ra public session key rồi gửi lên Google, Google sẽ giải mã và lấy được public key gốc để xác thực
-"""
-
-"""
-Thêm nữa: tức là vì  cả hai đều gửi cùng 1 pubsess, nhưng do 2 sessionkey khác nhau nên cái pubkey cần sẽ khác nhau, từ đó tách biệt hoàn toàn
-
-Ngăn chặn việc Race Condition vì blinding như thế thì sẽ ngăn chặn trong việc là user sẽ k thể login do hacker lấy public key để login lên trước
-"""
 # Khóa gốc mô phỏng trong phần cứng
+# Random để test locust
 _HARDWARE_PRIVATE_KEY_INT = secrets.randbits(256)
 
 def create_blinded_public_key(ss_bytes):
