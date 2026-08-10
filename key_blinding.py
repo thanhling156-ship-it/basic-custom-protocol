@@ -8,6 +8,7 @@ import secrets
 
 # Khóa gốc mô phỏng trong phần cứng
 # Random để test locust
+# Công thức toán học Đường cong ECC chỉ mang tính ứng dụng
 _HARDWARE_PRIVATE_KEY_INT = secrets.randbits(256)
 
 def create_blinded_public_key(ss_bytes):
